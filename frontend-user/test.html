@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>测试页面</title>
+</head>
+<body>
+    <h1>API测试</h1>
+    <button onclick="testAPI()">测试API</button>
+    <pre id="result"></pre>
+    
+    <script>
+        async function testAPI() {
+            try {
+                const response = await fetch('http://localhost:5001/api/game/start', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const data = await response.json();
+                document.getElementById('result').textContent = JSON.stringify(data, null, 2);
+                
+                console.log('Response:', data);
+                console.log('isGameOver:', data.gameState.isGameOver, typeof data.gameState.isGameOver);
+                console.log('isGameOver === false:', data.gameState.isGameOver === false);
+                console.log('isGameOver === true:', data.gameState.isGameOver === true);
+                console.log('Boolean(isGameOver):', Boolean(data.gameState.isGameOver));
+            } catch (error) {
+                document.getElementById('result').textContent = 'Error: ' + error.message;
+                console.error('Error:', error);
+            }
+        }
+    </script>
+</body>
+</html>

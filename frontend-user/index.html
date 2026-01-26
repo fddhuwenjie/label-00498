@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>俄罗斯方块</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>俄罗斯方块</h1>
+        
+        <div class="game-container">
+            <div class="game-info">
+                <div class="info-item">
+                    <label>分数</label>
+                    <span id="score">0</span>
+                </div>
+                <div class="info-item">
+                    <label>行数</label>
+                    <span id="lines">0</span>
+                </div>
+            </div>
+
+            <div class="game-board">
+                <div id="game-over" class="game-over" style="display: none !important;">
+                    <h2>游戏结束</h2>
+                    <button type="button" onclick="startNewGame()" class="btn-primary">
+                        <span class="btn-icon">🔄</span>
+                        <span class="btn-text">重新开始</span>
+                    </button>
+                </div>
+                <canvas id="game-canvas" width="300" height="600"></canvas>
+            </div>
+
+            <div class="controls">
+                <div class="control-buttons">
+                    <button type="button" onclick="moveLeft()" class="btn">
+                        <span class="btn-icon">⬅</span>
+                        <span class="btn-text">左移</span>
+                    </button>
+                    <button type="button" onclick="rotate()" class="btn">
+                        <span class="btn-icon">🔄</span>
+                        <span class="btn-text">旋转</span>
+                    </button>
+                    <button type="button" onclick="moveRight()" class="btn">
+                        <span class="btn-icon">➡</span>
+                        <span class="btn-text">右移</span>
+                    </button>
+                </div>
+                <div class="control-buttons">
+                    <button type="button" onclick="moveDown()" class="btn">
+                        <span class="btn-icon">⬇</span>
+                        <span class="btn-text">下移</span>
+                    </button>
+                    <button type="button" onclick="drop()" class="btn">
+                        <span class="btn-icon">⬇</span>
+                        <span class="btn-text">快速下落</span>
+                    </button>
+                </div>
+                <div class="control-buttons">
+                    <button type="button" onclick="startNewGame()" class="btn-primary">
+                        <span class="btn-icon">🔄</span>
+                        <span class="btn-text">新游戏</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自定义弹窗 -->
+    <div id="custom-modal" class="modal" style="display: none;">
+        <div class="modal-overlay"></div>
+        <div class="modal-content">
+            <div class="modal-header">
+                <span class="modal-icon" id="modal-icon">ℹ️</span>
+                <h3 class="modal-title" id="modal-title">提示</h3>
+            </div>
+            <div class="modal-body">
+                <p id="modal-message">消息内容</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-primary" id="modal-confirm">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
