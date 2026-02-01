@@ -145,11 +145,9 @@ static int clear_lines(GameState *state) {
 }
 
 static void place_piece(GameState *state) {
-    int piece_height = get_piece_height(state->current_piece);
-    int piece_width = get_piece_width(state->current_piece);
-    
-    for (int i = 0; i < piece_height; i++) {
-        for (int j = 0; j < piece_width; j++) {
+    // 遍历完整的4x4矩阵，确保所有方块都被放置
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
             if (state->current_piece[i][j] != 0) {
                 int board_y = state->current_y + i;
                 int board_x = state->current_x + j;
@@ -255,6 +253,9 @@ GameState* move_piece(const char *session_id, const char *direction) {
                 place_piece(state);
             }
         }
+    } else if (strcmp(direction, "down") == 0) {
+        // 关键修复：当向下移动失败时（到达底部或碰到方块），放置方块
+        place_piece(state);
     }
     
     return state;
