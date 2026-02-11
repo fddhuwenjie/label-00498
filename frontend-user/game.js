@@ -2,10 +2,16 @@ const API_BASE_URL = 'http://localhost:5001';
 let sessionId = '';
 let gameState = null;
 let gameTimer = null;
+let isPaused = false;
 
 let canvas = null;
 let ctx = null;
 const cellSize = 30;
+
+// 按键防抖
+let lastKeyTime = {};
+const KEY_DELAY = 80; // 按键最小间隔(ms)
+let pendingRequests = new Set(); // 追踪进行中的请求
 
 // Global error handler
 window.addEventListener('error', (event) => {
@@ -47,21 +53,34 @@ window.addEventListener('DOMContentLoaded', () => {
 
 function setupKeyboard() {
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowLeft') {
+        const now = Date.now();
+        const key = e.key;
+        
+        // 按键防抖检查
+        if (lastKeyTime[key] && (now - lastKeyTime[key]) < KEY_DELAY) {
+            e.preventDefault();
+            return;
+        }
+        lastKeyTime[key] = now;
+        
+        if (key === 'ArrowLeft') {
             e.preventDefault();
             moveLeft();
-        } else if (e.key === 'ArrowRight') {
+        } else if (key === 'ArrowRight') {
             e.preventDefault();
             moveRight();
-        } else if (e.key === 'ArrowDown') {
+        } else if (key === 'ArrowDown') {
             e.preventDefault();
             moveDown();
-        } else if (e.key === 'ArrowUp') {
+        } else if (key === 'ArrowUp') {
             e.preventDefault();
             rotate();
-        } else if (e.key === ' ') {
+        } else if (key === ' ') {
             e.preventDefault();
             drop();
+        } else if (key === 'p' || key === 'P' || key === 'Escape') {
+            e.preventDefault();
+            togglePause();
         }
     });
 }
@@ -71,6 +90,9 @@ async function startNewGame() {
         clearInterval(gameTimer);
         gameTimer = null;
     }
+    
+    isPaused = false;
+    updatePauseButton();
 
     // Hide game over message - use important to override any CSS
     try {
@@ -185,41 +207,68 @@ async function startNewGame() {
             showGameOver();
         } else {
             console.log('Starting game timer - game is NOT over');
-            gameTimer = setInterval(() => {
-                if (gameState && gameState.isGameOver !== true && gameState.isGameOver !== 'true' && gameState.isGameOver !== 1) {
-                    moveDown();
-                } else {
-                    if (gameTimer) {
-                        clearInterval(gameTimer);
-                        gameTimer = null;
-                    }
-                    if (gameState && (gameState.isGameOver === true || gameState.isGameOver === 'true' || gameState.isGameOver === 1)) {
-                        console.log('Game over detected in timer');
-                        showGameOver();
-                    }
-                }
-            }, 1000);
+            startGameLoop();
         }
     } catch (error) {
         console.error('Error starting game:', error);
         alert('无法连接到服务器: ' + error.message);
     }
 }
+window.startNewGame = startNewGame;
+
+function startGameLoop() {
+    if (gameTimer) {
+        clearInterval(gameTimer);
+        gameTimer = null;
+    }
+    
+    gameTimer = setInterval(async () => {
+        // 暂停时直接返回，不做任何操作
+        if (isPaused) {
+            return;
+        }
+        
+        // 游戏结束时停止定时器
+        if (!gameState || gameState.isGameOver === true || gameState.isGameOver === 'true' || gameState.isGameOver === 1) {
+            if (gameTimer) {
+                clearInterval(gameTimer);
+                gameTimer = null;
+            }
+            if (gameState && (gameState.isGameOver === true || gameState.isGameOver === 'true' || gameState.isGameOver === 1)) {
+                console.log('Game over detected in timer');
+                showGameOver();
+            }
+            return;
+        }
+        
+        // 正常下落
+        await movePiece('down');
+    }, 1000);
+}
 
 async function moveLeft() {
+    if (isPaused) return;
     await movePiece('left');
 }
+window.moveLeft = moveLeft;
 
 async function moveRight() {
+    if (isPaused) return;
     await movePiece('right');
 }
+window.moveRight = moveRight;
 
 async function moveDown() {
+    if (isPaused) return;
     await movePiece('down');
 }
+window.moveDown = moveDown;
 
 async function rotate() {
-    if (!sessionId || !gameState || gameState.isGameOver) return;
+    if (!sessionId || !gameState || gameState.isGameOver || isPaused) return;
+    
+    if (pendingRequests.has('rotate')) return;
+    pendingRequests.add('rotate');
 
     try {
         const response = await fetch(`${API_BASE_URL}/api/game/${sessionId}/rotate`, {
@@ -260,11 +309,17 @@ async function rotate() {
         }
     } catch (error) {
         console.error('Error rotating:', error);
+    } finally {
+        pendingRequests.delete('rotate');
     }
 }
+window.rotate = rotate;
 
 async function drop() {
-    if (!sessionId || !gameState || gameState.isGameOver) return;
+    if (!sessionId || !gameState || gameState.isGameOver || isPaused) return;
+    
+    if (pendingRequests.has('drop')) return;
+    pendingRequests.add('drop');
 
     try {
         const response = await fetch(`${API_BASE_URL}/api/game/${sessionId}/drop`, {
@@ -305,11 +360,25 @@ async function drop() {
         }
     } catch (error) {
         console.error('Error dropping:', error);
+    } finally {
+        pendingRequests.delete('drop');
     }
 }
+window.drop = drop;
 
 async function movePiece(direction) {
+    // 首先检查暂停状态
+    if (isPaused) {
+        console.log('Game is paused, ignoring move');
+        return;
+    }
+    
     if (!sessionId || !gameState || gameState.isGameOver) return;
+    
+    // 防止同方向重复请求堆积
+    const requestKey = `move_${direction}`;
+    if (pendingRequests.has(requestKey)) return;
+    pendingRequests.add(requestKey);
 
     try {
         const response = await fetch(`${API_BASE_URL}/api/game/${sessionId}/move`, {
@@ -351,6 +420,8 @@ async function movePiece(direction) {
         }
     } catch (error) {
         console.error('Error moving:', error);
+    } finally {
+        pendingRequests.delete(requestKey);
     }
 }
 
@@ -493,4 +564,76 @@ async function saveScore() {
     } catch (error) {
         console.error('Error saving score:', error);
     }
+}
+
+// 暂停功能 - 挂载到window确保全局可用
+window.togglePause = function() {
+    console.log('togglePause called, current isPaused:', isPaused);
+    
+    if (!gameState || gameState.isGameOver) {
+        console.log('Cannot pause: no gameState or game is over');
+        return;
+    }
+    
+    isPaused = !isPaused;
+    console.log('isPaused changed to:', isPaused);
+    
+    updatePauseButton();
+    
+    if (isPaused) {
+        drawPauseOverlay();
+    } else {
+        drawGame();
+    }
+};
+
+// 为了兼容性，也定义为普通函数
+function togglePause() {
+    window.togglePause();
+}
+
+function updatePauseButton() {
+    console.log('updatePauseButton called, isPaused:', isPaused);
+    const pauseBtn = document.getElementById('pause-btn');
+    console.log('pauseBtn found:', !!pauseBtn);
+    
+    if (pauseBtn) {
+        const icon = pauseBtn.querySelector('.btn-icon');
+        const text = pauseBtn.querySelector('.btn-text');
+        console.log('icon found:', !!icon, 'text found:', !!text);
+        
+        if (isPaused) {
+            if (icon) icon.textContent = '▶';
+            if (text) text.textContent = '继续';
+            pauseBtn.style.background = 'rgba(0, 255, 255, 0.2)';
+            pauseBtn.style.borderColor = 'rgba(0, 255, 255, 0.6)';
+        } else {
+            if (icon) icon.textContent = '⏸';
+            if (text) text.textContent = '暂停';
+            pauseBtn.style.background = '';
+            pauseBtn.style.borderColor = '';
+        }
+    }
+}
+
+function drawPauseOverlay() {
+    if (!ctx || !canvas) return;
+    
+    // 先绘制当前游戏状态
+    drawGame();
+    
+    // 绘制半透明遮罩
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // 绘制暂停文字
+    ctx.fillStyle = '#ffd700';
+    ctx.font = 'bold 36px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('暂停', canvas.width / 2, canvas.height / 2 - 20);
+    
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '16px Arial';
+    ctx.fillText('按 P 或 ESC 继续', canvas.width / 2, canvas.height / 2 + 25);
 }

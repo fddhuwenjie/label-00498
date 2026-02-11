@@ -21,50 +21,93 @@
             <label>等级:</label>
             <span>@gameState.Level</span>
         </div>
+        <div class="info-item status">
+            @if (isPaused)
+            {
+                <span class="paused">已暂停</span>
+            }
+            else if (gameState.IsGameOver)
+            {
+                <span class="game-over-text">游戏结束</span>
+            }
+            else
+            {
+                <span class="playing">游戏中</span>
+            }
+        </div>
     </div>
 
+    <div class="game-board-wrapper">
         <div class="game-board">
+            <canvas @ref="canvasRef" width="300" height="600" tabindex="0"></canvas>
+        </div>
+        
         @if (gameState.IsGameOver)
         {
-            <div class="game-over">
-                <h2>游戏结束!</h2>
-                <button type="button" @onclick="StartNewGame" @onclick:preventDefault="true" class="btn-primary">重新开始</button>
+            <div class="game-over-overlay">
+                <div class="game-over-modal">
+                    <h2>游戏结束!</h2>
+                    <div class="final-stats">
+                        <div class="stat-item">
+                            <span class="stat-label">最终分数</span>
+                            <span class="stat-value">@gameState.Score</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">消除行数</span>
+                            <span class="stat-value">@gameState.Lines</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">达到等级</span>
+                            <span class="stat-value">@gameState.Level</span>
+                        </div>
+                    </div>
+                    <div class="game-over-buttons">
+                        <button type="button" @onclick="StartNewGame" class="btn-primary btn-large">重新开始</button>
+                        <button type="button" @onclick="SaveScore" class="btn-secondary">保存分数</button>
+                    </div>
+                </div>
             </div>
-        }
-        else
-        {
-            <canvas @ref="canvasRef" width="300" height="600"></canvas>
         }
     </div>
 
     <div class="controls">
         <div class="control-buttons">
-            <button type="button" @onclick="MoveLeft" @onclick:preventDefault="true" class="btn">← 左</button>
-            <button type="button" @onclick="Rotate" @onclick:preventDefault="true" class="btn">↻ 旋转</button>
-            <button type="button" @onclick="MoveRight" @onclick:preventDefault="true" class="btn">右 →</button>
+            <button type="button" @onclick="MoveLeft" class="btn" disabled="@(isPaused || gameState.IsGameOver)">← 左</button>
+            <button type="button" @onclick="Rotate" class="btn" disabled="@(isPaused || gameState.IsGameOver)">↻ 旋转</button>
+            <button type="button" @onclick="MoveRight" class="btn" disabled="@(isPaused || gameState.IsGameOver)">右 →</button>
         </div>
         <div class="control-buttons">
-            <button type="button" @onclick="MoveDown" @onclick:preventDefault="true" class="btn">↓ 下</button>
-            <button type="button" @onclick="Drop" @onclick:preventDefault="true" class="btn">⬇ 快速下落</button>
+            <button type="button" @onclick="MoveDown" class="btn" disabled="@(isPaused || gameState.IsGameOver)">↓ 下</button>
+            <button type="button" @onclick="Drop" class="btn" disabled="@(isPaused || gameState.IsGameOver)">⬇ 快速下落</button>
+            <button type="button" @onclick="TogglePause" class="btn-pause" disabled="@gameState.IsGameOver">
+                @(isPaused ? "▶" : "⏸")
+            </button>
         </div>
         <div class="control-buttons">
-            <button type="button" @onclick="StartNewGame" @onclick:preventDefault="true" class="btn-primary">新游戏</button>
-            <button type="button" @onclick="SaveScore" @onclick:preventDefault="true" class="btn-primary">保存分数</button>
+            <button type="button" @onclick="StartNewGame" class="btn-primary">新游戏</button>
         </div>
     </div>
 
+    <div class="keyboard-hints">
+        <p>键盘操作: ← → 移动 | ↑ 旋转 | ↓ 下移 | 空格 快速下落 | P/ESC 暂停</p>
+    </div>
 </div>
 
 @code {
     private ElementReference canvasRef;
     private string sessionId = string.Empty;
-    private string playerName = "Player1"; // 默认玩家名称，不再需要输入框
+    private string playerName = "Player1";
     private GameState gameState = new();
     private System.Threading.Timer? gameTimer;
+    private bool isPaused = false;
+    private bool isProcessing = false;
+    private DotNetObjectReference<Index>? dotNetRef;
 
     [JSInvokable]
     public async Task HandleKey(string key)
     {
+        if (isPaused || gameState.IsGameOver || isProcessing) return;
+        
         switch (key)
         {
             case "ArrowLeft":
@@ -85,17 +128,23 @@
         }
     }
 
+    [JSInvokable]
+    public async Task TogglePause()
+    {
+        if (gameState.IsGameOver) return;
+        
+        isPaused = !isPaused;
+        await JSRuntime.InvokeVoidAsync("setGamePaused", isPaused);
+        StateHasChanged();
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
+            dotNetRef = DotNetObjectReference.Create(this);
+            await JSRuntime.InvokeVoidAsync("setupKeyboard", dotNetRef);
             await StartNewGame();
-            // 确保游戏初始化完成后再启动定时器
-            if (!string.IsNullOrEmpty(sessionId) && !gameState.IsGameOver)
-            {
-                gameTimer = new System.Threading.Timer(async _ => await GameLoop(), null, 1000, 1000);
-            }
-            await JSRuntime.InvokeVoidAsync("setupKeyboard", DotNetObjectReference.Create(this));
         }
     }
 
@@ -103,9 +152,10 @@
     {
         try
         {
-            // 停止旧的定时器
             gameTimer?.Dispose();
             gameTimer = null;
+            isPaused = false;
+            isProcessing = false;
             
             var response = await Http.PostAsync("/api/game/start", null);
             if (response.IsSuccessStatusCode)
@@ -115,38 +165,19 @@
                 {
                     sessionId = result.SessionId ?? string.Empty;
                     gameState = result.GameState ?? new GameState();
-                    // 确保数据初始化
-                    if (gameState.Board == null || gameState.Board.Length == 0)
-                    {
-                        gameState.Board = new int[20][];
-                        for (int i = 0; i < 20; i++)
-                        {
-                            gameState.Board[i] = new int[10];
-                        }
-                    }
-                    if (gameState.CurrentPosition == null || gameState.CurrentPosition.Length < 2)
-                    {
-                        gameState.CurrentPosition = new int[2];
-                    }
-                    if (gameState.CurrentPiece == null)
-                    {
-                        gameState.CurrentPiece = Array.Empty<int[]>();
-                    }
+                    InitializeGameState();
                     
+                    await JSRuntime.InvokeVoidAsync("setGameOver", false);
+                    await JSRuntime.InvokeVoidAsync("setGamePaused", false);
                     StateHasChanged();
-                    await Task.Delay(100); // 等待 UI 更新
+                    await Task.Delay(50);
                     await DrawGame();
                     
-                    // 只有在游戏未结束时才启动定时器
                     if (!gameState.IsGameOver && !string.IsNullOrEmpty(sessionId))
                     {
-                        gameTimer = new System.Threading.Timer(async _ => await GameLoop(), null, 1000, 1000);
+                        StartGameTimer();
                     }
                 }
-            }
-            else
-            {
-                Console.WriteLine($"Failed to start game: {response.StatusCode}");
             }
         }
         catch (Exception ex)
@@ -155,39 +186,56 @@
         }
     }
 
+    private void InitializeGameState()
+    {
+        if (gameState.Board == null || gameState.Board.Length == 0)
+        {
+            gameState.Board = new int[20][];
+            for (int i = 0; i < 20; i++)
+            {
+                gameState.Board[i] = new int[10];
+            }
+        }
+        if (gameState.CurrentPosition == null || gameState.CurrentPosition.Length < 2)
+        {
+            gameState.CurrentPosition = new int[2];
+        }
+        if (gameState.CurrentPiece == null)
+        {
+            gameState.CurrentPiece = Array.Empty<int[]>();
+        }
+    }
+
+    private void StartGameTimer()
+    {
+        int interval = Math.Max(100, 1000 - (gameState.Level * 100));
+        gameTimer = new System.Threading.Timer(async _ => await GameLoop(), null, interval, interval);
+    }
+
     private async Task GameLoop()
     {
-        if (!gameState.IsGameOver && !string.IsNullOrEmpty(sessionId))
+        if (isPaused || gameState.IsGameOver || string.IsNullOrEmpty(sessionId)) return;
+        
+        await MoveDown();
+        
+        if (gameState.IsGameOver)
         {
-            await MoveDown();
-        }
-        else if (gameState.IsGameOver)
-        {
-            // 游戏结束时停止定时器
             gameTimer?.Dispose();
             gameTimer = null;
-            StateHasChanged();
+            await JSRuntime.InvokeVoidAsync("setGameOver", true);
+            await InvokeAsync(StateHasChanged);
         }
     }
 
-    private async Task MoveLeft()
-    {
-        await MovePiece("left");
-    }
-
-    private async Task MoveRight()
-    {
-        await MovePiece("right");
-    }
-
-    private async Task MoveDown()
-    {
-        await MovePiece("down");
-    }
+    private async Task MoveLeft() => await MovePiece("left");
+    private async Task MoveRight() => await MovePiece("right");
+    private async Task MoveDown() => await MovePiece("down");
 
     private async Task Rotate()
     {
-        if (string.IsNullOrEmpty(sessionId)) return;
+        if (string.IsNullOrEmpty(sessionId) || isPaused || isProcessing) return;
+        
+        isProcessing = true;
         try
         {
             var response = await Http.PostAsync($"/api/game/{sessionId}/rotate", null);
@@ -196,14 +244,7 @@
                 var newState = await response.Content.ReadFromJsonAsync<GameState>();
                 if (newState != null)
                 {
-                    gameState = newState;
-                    if (gameState.IsGameOver)
-                    {
-                        gameTimer?.Dispose();
-                        gameTimer = null;
-                    }
-                    await DrawGame();
-                    StateHasChanged();
+                    await UpdateGameState(newState);
                 }
             }
         }
@@ -211,11 +252,17 @@
         {
             Console.WriteLine($"Error rotating: {ex.Message}");
         }
+        finally
+        {
+            isProcessing = false;
+        }
     }
 
     private async Task Drop()
     {
-        if (string.IsNullOrEmpty(sessionId)) return;
+        if (string.IsNullOrEmpty(sessionId) || isPaused || isProcessing) return;
+        
+        isProcessing = true;
         try
         {
             var response = await Http.PostAsync($"/api/game/{sessionId}/drop", null);
@@ -224,14 +271,7 @@
                 var newState = await response.Content.ReadFromJsonAsync<GameState>();
                 if (newState != null)
                 {
-                    gameState = newState;
-                    if (gameState.IsGameOver)
-                    {
-                        gameTimer?.Dispose();
-                        gameTimer = null;
-                    }
-                    await DrawGame();
-                    StateHasChanged();
+                    await UpdateGameState(newState);
                 }
             }
         }
@@ -239,11 +279,17 @@
         {
             Console.WriteLine($"Error dropping: {ex.Message}");
         }
+        finally
+        {
+            isProcessing = false;
+        }
     }
 
     private async Task MovePiece(string direction)
     {
-        if (string.IsNullOrEmpty(sessionId)) return;
+        if (string.IsNullOrEmpty(sessionId) || isPaused) return;
+        
+        // 允许移动操作并行，不设置isProcessing锁
         try
         {
             var request = new { Direction = direction };
@@ -253,14 +299,7 @@
                 var newState = await response.Content.ReadFromJsonAsync<GameState>();
                 if (newState != null)
                 {
-                    gameState = newState;
-                    if (gameState.IsGameOver)
-                    {
-                        gameTimer?.Dispose();
-                        gameTimer = null;
-                    }
-                    await DrawGame();
-                    StateHasChanged();
+                    await UpdateGameState(newState);
                 }
             }
         }
@@ -270,12 +309,25 @@
         }
     }
 
+    private async Task UpdateGameState(GameState newState)
+    {
+        gameState = newState;
+        
+        if (gameState.IsGameOver)
+        {
+            gameTimer?.Dispose();
+            gameTimer = null;
+            await JSRuntime.InvokeVoidAsync("setGameOver", true);
+        }
+        
+        await DrawGame();
+        await InvokeAsync(StateHasChanged);
+    }
 
     private async Task DrawGame()
     {
         try
         {
-            // 确保数据有效后再绘制
             if (gameState != null && !gameState.IsGameOver)
             {
                 await JSRuntime.InvokeVoidAsync("drawGame", 
@@ -295,9 +347,6 @@
         if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(playerName)) return;
         try
         {
-            var request = new { PlayerName = playerName };
-            await Http.PostAsJsonAsync($"/api/game/{sessionId}/save", request);
-            
             var scoreRequest = new
             {
                 PlayerName = playerName,
@@ -316,9 +365,11 @@
     public async ValueTask DisposeAsync()
     {
         gameTimer?.Dispose();
+        dotNetRef?.Dispose();
         await Task.CompletedTask;
     }
 }
+
 
 <style>
     h1 {
@@ -334,11 +385,14 @@
         border-radius: 10px;
         padding: 20px;
         box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        max-width: 400px;
+        margin: 0 auto;
     }
 
     .game-info {
         display: flex;
         justify-content: space-around;
+        flex-wrap: wrap;
         margin-bottom: 20px;
         padding: 10px;
         background: #f5f5f5;
@@ -349,6 +403,7 @@
         display: flex;
         flex-direction: column;
         align-items: center;
+        min-width: 60px;
     }
 
     .info-item label {
@@ -363,25 +418,136 @@
         color: #333;
     }
 
-    .game-board {
+    .info-item.status span {
+        font-size: 1em;
+        padding: 4px 8px;
+        border-radius: 4px;
+    }
+
+    .paused {
+        background: #ffc107;
+        color: #333;
+    }
+
+    .playing {
+        background: #28a745;
+        color: white;
+    }
+
+    .game-over-text {
+        background: #dc3545;
+        color: white;
+    }
+
+    .game-board-wrapper {
+        position: relative;
         display: flex;
         justify-content: center;
         margin-bottom: 20px;
     }
 
+    .game-board {
+        display: flex;
+        justify-content: center;
+    }
+
     canvas {
         border: 2px solid #333;
         background: #000;
+        outline: none;
+        max-width: 100%;
+        height: auto;
     }
 
-    .game-over {
+    canvas:focus {
+        border-color: #4a90e2;
+    }
+
+    /* 游戏结束遮罩层 */
+    .game-over-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.8);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 100;
+        border-radius: 4px;
+    }
+
+    /* 游戏结束弹窗 */
+    .game-over-modal {
+        background: white;
+        border-radius: 12px;
+        padding: 24px 20px;
         text-align: center;
-        padding: 40px;
+        max-width: 280px;
+        width: 90%;
+        box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        animation: modalIn 0.3s ease-out;
     }
 
-    .game-over h2 {
-        color: #ff6b6b;
-        margin-bottom: 20px;
+    @keyframes modalIn {
+        from {
+            opacity: 0;
+            transform: scale(0.9) translateY(-20px);
+        }
+        to {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+    }
+
+    .game-over-modal h2 {
+        color: #dc3545;
+        margin: 0 0 20px 0;
+        font-size: 1.8em;
+    }
+
+    .final-stats {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 24px;
+        padding: 16px;
+        background: #f8f9fa;
+        border-radius: 8px;
+    }
+
+    .stat-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .stat-label {
+        color: #666;
+        font-size: 0.95em;
+    }
+
+    .stat-value {
+        font-size: 1.3em;
+        font-weight: bold;
+        color: #333;
+    }
+
+    .game-over-buttons {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .game-over-buttons .btn-primary,
+    .game-over-buttons .btn-secondary {
+        width: 100%;
+    }
+
+    .btn-large {
+        padding: 14px 24px;
+        font-size: 1.1em;
     }
 
     .controls {
@@ -404,11 +570,22 @@
         border-radius: 5px;
         cursor: pointer;
         font-size: 1em;
-        transition: background 0.3s;
+        transition: all 0.2s;
+        min-width: 80px;
     }
 
-    .btn:hover {
+    .btn:hover:not(:disabled) {
         background: #357abd;
+        transform: translateY(-1px);
+    }
+
+    .btn:active:not(:disabled) {
+        transform: translateY(0);
+    }
+
+    .btn:disabled {
+        background: #ccc;
+        cursor: not-allowed;
     }
 
     .btn-primary {
@@ -419,10 +596,185 @@
         border-radius: 5px;
         cursor: pointer;
         font-size: 1em;
-        transition: background 0.3s;
+        transition: all 0.2s;
     }
 
     .btn-primary:hover {
         background: #1a252f;
+        transform: translateY(-1px);
+    }
+
+    .btn-pause {
+        padding: 10px 16px;
+        background: #ffc107;
+        color: #333;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 1.2em;
+        font-weight: bold;
+        transition: all 0.2s;
+        min-width: 50px;
+    }
+
+    .btn-pause:hover:not(:disabled) {
+        background: #e0a800;
+        transform: translateY(-1px);
+    }
+
+    .btn-pause:disabled {
+        background: #e0e0e0;
+        color: #999;
+        cursor: not-allowed;
+    }
+
+    .btn-secondary {
+        padding: 10px 20px;
+        background: #6c757d;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 1em;
+        transition: all 0.2s;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+        background: #545b62;
+    }
+
+    .btn-secondary:disabled {
+        background: #adb5bd;
+        cursor: not-allowed;
+    }
+
+    .keyboard-hints {
+        margin-top: 15px;
+        text-align: center;
+        color: #666;
+        font-size: 0.85em;
+        padding: 10px;
+        background: #f8f9fa;
+        border-radius: 5px;
+    }
+
+    .keyboard-hints p {
+        margin: 0;
+    }
+
+    /* 移动端适配 */
+    @media (max-width: 420px) {
+        h1 {
+            font-size: 1.8em;
+            margin-bottom: 15px;
+        }
+
+        .game-container {
+            padding: 15px;
+            border-radius: 8px;
+            margin: 0 10px;
+        }
+
+        .game-info {
+            padding: 8px;
+            gap: 5px;
+        }
+
+        .info-item {
+            min-width: 50px;
+        }
+
+        .info-item label {
+            font-size: 0.8em;
+        }
+
+        .info-item span {
+            font-size: 1.2em;
+        }
+
+        .info-item.status span {
+            font-size: 0.85em;
+            padding: 3px 6px;
+        }
+
+        canvas {
+            max-width: 100%;
+        }
+
+        .btn-pause-float {
+            width: 40px;
+            height: 40px;
+            font-size: 1em;
+        }
+
+        .game-over-modal {
+            padding: 20px 16px;
+            max-width: 260px;
+        }
+
+        .game-over-modal h2 {
+            font-size: 1.5em;
+            margin-bottom: 16px;
+        }
+
+        .final-stats {
+            padding: 12px;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .stat-label {
+            font-size: 0.9em;
+        }
+
+        .stat-value {
+            font-size: 1.1em;
+        }
+
+        .btn-large {
+            padding: 12px 20px;
+            font-size: 1em;
+        }
+
+        .btn {
+            padding: 8px 12px;
+            font-size: 0.9em;
+            min-width: 65px;
+        }
+
+        .btn-primary, .btn-pause, .btn-secondary {
+            padding: 8px 12px;
+            font-size: 0.9em;
+        }
+
+        .control-buttons {
+            gap: 8px;
+        }
+
+        .keyboard-hints {
+            display: none;
+        }
+    }
+
+    /* 超小屏幕 */
+    @media (max-width: 320px) {
+        .game-container {
+            padding: 10px;
+        }
+
+        .btn {
+            padding: 6px 10px;
+            font-size: 0.85em;
+            min-width: 55px;
+        }
+
+        .btn-primary, .btn-pause, .btn-secondary {
+            padding: 6px 10px;
+            font-size: 0.85em;
+        }
+
+        .game-over-modal {
+            padding: 16px 12px;
+        }
     }
 </style>

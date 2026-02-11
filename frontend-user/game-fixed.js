@@ -6,6 +6,7 @@ let isMoving = false; // Flag to prevent concurrent moves
 let moveQueue = []; // Queue for pending moves
 let processingMove = false; // Flag to indicate if we're processing a move
 let scoreSaved = false; // 标记当前游戏是否已保存分数
+let isPaused = false; // 暂停状态
 
 let canvas = null;
 let ctx = null;
@@ -100,6 +101,9 @@ function setupKeyboard() {
         } else if (e.key === ' ') {
             e.preventDefault();
             drop();
+        } else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+            e.preventDefault();
+            togglePause();
         }
     });
 }
@@ -117,6 +121,8 @@ async function startNewGame() {
     moveQueue = [];
     processingMove = false;
     scoreSaved = false; // 重置保存标记
+    isPaused = false; // 重置暂停状态
+    updatePauseButton();
 
     // Hide game over message
     const gameOverEl = document.getElementById('game-over');
@@ -218,6 +224,9 @@ async function startNewGame() {
                     const levelSpeed = Math.max(80, baseSpeed - (gameState.level - 1) * 80);
                     
                     gameTimer = setInterval(async () => {
+                        // 暂停时跳过
+                        if (isPaused) return;
+                        
                         if (gameState && gameState.isGameOver !== true && sessionId) {
                             try {
                                 await moveDown();
@@ -250,6 +259,7 @@ async function startNewGame() {
 }
 
 async function moveLeft() {
+    if (isPaused) return;
     if (!sessionId || !gameState || gameState.isGameOver === true) return;
     
     // Limit queue size to prevent too many pending moves
@@ -270,6 +280,7 @@ async function moveLeft() {
 }
 
 async function moveRight() {
+    if (isPaused) return;
     if (!sessionId || !gameState || gameState.isGameOver === true) return;
     
     // Limit queue size to prevent too many pending moves
@@ -313,10 +324,12 @@ function canMoveToPosition(y, x) {
 }
 
 async function moveDown() {
+    if (isPaused) return;
     await movePiece('down');
 }
 
 async function rotate() {
+    if (isPaused) return;
     if (!sessionId || !gameState || gameState.isGameOver === true) return;
 
     try {
@@ -350,6 +363,7 @@ async function rotate() {
 }
 
 async function drop() {
+    if (isPaused) return;
     if (!sessionId || !gameState || gameState.isGameOver === true) return;
 
     try {
@@ -405,6 +419,7 @@ async function processMoveQueue() {
 }
 
 async function movePiece(direction) {
+    if (isPaused) return;
     if (!sessionId || !gameState || gameState.isGameOver === true) {
         return;
     }
@@ -707,3 +722,57 @@ window.addEventListener('unhandledrejection', (event) => {
         console.error('Unhandled promise rejection:', event.reason);
     }
 });
+
+// 暂停/继续切换
+function togglePause() {
+    if (!gameState || gameState.isGameOver === true) return;
+    
+    isPaused = !isPaused;
+    updatePauseButton();
+    
+    if (isPaused) {
+        drawPauseOverlay();
+    } else {
+        requestRender();
+    }
+}
+
+// 更新暂停按钮状态
+function updatePauseButton() {
+    const pauseBtn = document.getElementById('pause-btn');
+    if (pauseBtn) {
+        const icon = pauseBtn.querySelector('.btn-icon');
+        const text = pauseBtn.querySelector('.btn-text');
+        
+        if (isPaused) {
+            if (icon) icon.textContent = '▶';
+            if (text) text.textContent = '继续';
+        } else {
+            if (icon) icon.textContent = '⏸';
+            if (text) text.textContent = '暂停';
+        }
+    }
+}
+
+// 绘制暂停遮罩
+function drawPauseOverlay() {
+    if (!ctx || !canvas) return;
+    
+    // 先绘制当前游戏状态
+    drawGame();
+    
+    // 绘制半透明遮罩
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // 绘制暂停文字
+    ctx.fillStyle = '#ffd700';
+    ctx.font = 'bold 36px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('暂停', canvas.width / 2, canvas.height / 2 - 20);
+    
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '16px Arial';
+    ctx.fillText('按 P 或 ESC 继续', canvas.width / 2, canvas.height / 2 + 25);
+}
